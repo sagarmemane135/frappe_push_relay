@@ -4,6 +4,7 @@ Implements all endpoints expected by Frappe Framework v15, v16+ (`frappe/push_no
 and Frappe HRMS PWA (`frappe-push-notification.js`).
 """
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -29,7 +30,7 @@ def create_app(
     cfg = settings or get_settings()
     relay_db = db or RelayDB(cfg.database_path)
     projects = cfg.load_projects() if dispatcher is None else dispatcher.projects
-    fcm = dispatcher or FirebaseDispatcher(projects)
+    fcm = dispatcher or FirebaseDispatcher(projects, max_retries=cfg.fcm_max_retries)
 
     app = FastAPI(
         title="Frappe Push Notification Relay",
@@ -121,6 +122,22 @@ def create_app(
 
         if not endpoint or not token:
             return {"message": {"success": False, "message": "Missing endpoint or registration token"}}
+
+        if protocol not in ("https", "http") or (cfg.require_https_webhook and protocol != "https"):
+            return {
+                "message": {
+                    "success": False,
+                    "message": "Webhook protocol must be https",
+                }
+            }
+
+        if not webhook_route.startswith("/api/method/"):
+            return {
+                "message": {
+                    "success": False,
+                    "message": "Invalid webhook route",
+                }
+            }
 
         if cfg.allowed_site_domains and endpoint.lower() not in cfg.allowed_site_domains:
             logger.warning("Rejected registration from non-allowlisted domain: %s", endpoint)
@@ -287,7 +304,9 @@ def create_app(
         if not tokens:
             return {"message": {"success": True}}
 
-        sent, dead = fcm.send_to_tokens(project_name, tokens, title, body, extra_data)
+        sent, dead = await asyncio.to_thread(
+            fcm.send_to_tokens, project_name, tokens, title, body, extra_data
+        )
         if dead:
             relay_db.delete_dead_tokens(site_name, project_name, dead)
         logger.info("Sent notification to user '%s' on '%s' (%d/%d delivered)", user_id, site_name, sent, len(tokens))
@@ -310,7 +329,9 @@ def create_app(
         if not tokens:
             return {"message": {"success": True}}
 
-        sent, dead = fcm.send_to_tokens(project_name, tokens, title, body, extra_data)
+        sent, dead = await asyncio.to_thread(
+            fcm.send_to_tokens, project_name, tokens, title, body, extra_data
+        )
         if dead:
             relay_db.delete_dead_tokens(site_name, project_name, dead)
         logger.info(

@@ -200,3 +200,85 @@ def test_full_frappe_push_lifecycle():
         )
         assert r.json()["message"]["success"] is True
         assert db.get_user_tokens("erp.example.com", "hrms", "emp@example.com") == []
+
+
+def test_webhook_security_validations():
+    with tempfile.TemporaryDirectory() as tmp:
+        client, _, _ = _build_test_client(Path(tmp), allowed_domains=["erp.example.com"])
+
+        # Reject non-HTTPS protocol when REQUIRE_HTTPS_WEBHOOK is True (default)
+        r = client.post(
+            "/api/method/notification_relay.api.auth.get_credential",
+            params={
+                "endpoint": "erp.example.com",
+                "protocol": "http",
+                "token": "tok123",
+                "webhook_route": "/api/method/frappe.push_notification.auth_webhook",
+                "project_name": "hrms",
+                "site_name": "erp.example.com",
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["message"]["success"] is False
+        assert "https" in r.json()["message"]["message"].lower()
+
+        # Reject arbitrary non-/api/method/ webhook paths
+        r = client.post(
+            "/api/method/notification_relay.api.auth.get_credential",
+            params={
+                "endpoint": "erp.example.com",
+                "protocol": "https",
+                "token": "tok123",
+                "webhook_route": "/etc/passwd",
+                "project_name": "hrms",
+                "site_name": "erp.example.com",
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["message"]["success"] is False
+
+
+def test_firebase_dispatcher_webpush_and_retries():
+    from types import SimpleNamespace
+    from firebase_admin import exceptions, messaging
+    from app.firebase_client import FirebaseDispatcher
+
+    dispatcher = FirebaseDispatcher({"hrms": {"service_account_path": "/fake.json"}}, max_retries=2)
+    calls = []
+
+    def fake_send_multicast(message, app=None):
+        calls.append(message)
+        if len(calls) == 1:
+            # First attempt: tok1 succeeds, tok2 has transient UnavailableError, tok3 is unregistered
+            return SimpleNamespace(
+                success_count=1,
+                responses=[
+                    SimpleNamespace(success=True, exception=None),
+                    SimpleNamespace(success=False, exception=exceptions.UnavailableError("503")),
+                    SimpleNamespace(success=False, exception=messaging.UnregisteredError("dead")),
+                ],
+            )
+        # Second attempt (retry): only tok2 is retried and succeeds
+        return SimpleNamespace(
+            success_count=1,
+            responses=[SimpleNamespace(success=True, exception=None)],
+        )
+
+    with (
+        patch.object(dispatcher, "_get_app", return_value=object()),
+        patch("firebase_admin.messaging.send_each_for_multicast", side_effect=fake_send_multicast),
+        patch("time.sleep"),
+    ):
+        sent, dead = dispatcher.send_to_tokens(
+            "hrms",
+            ["tok1", "tok2", "tok3"],
+            title="Leave Approved",
+            body="Approved by HR",
+            extra_data={"click_action": "https://erp.example.com/hrms/leaves/1"},
+        )
+
+    assert sent == 2
+    assert dead == ["tok3"]
+    assert len(calls) == 2
+    assert calls[0].webpush.headers["Urgency"] == "high"
+    assert calls[1].tokens == ["tok2"]

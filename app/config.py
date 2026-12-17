@@ -29,6 +29,12 @@ class Settings:
             "true",
             "yes",
         )
+        self.require_https_webhook: bool = os.getenv("REQUIRE_HTTPS_WEBHOOK", "true").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        self.fcm_max_retries: int = int(os.getenv("FCM_MAX_RETRIES", "2"))
 
     def load_projects(self) -> dict[str, dict[str, Any]]:
         path = Path(self.projects_config_path)
