@@ -1,0 +1,14 @@
+{
+  "hrms": {
+    "web_config": {
+      "apiKey": "AIzaSyYOUR_FIREBASE_WEB_API_KEY",
+      "authDomain": "your-firebase-project.firebaseapp.com",
+      "projectId": "your-firebase-project",
+      "storageBucket": "your-firebase-project.appspot.com",
+      "messagingSenderId": "123456789012",
+      "appId": "1:123456789012:web:abcdef1234567890"
+    },
+    "vapid_public_key": "YOUR_FIREBASE_WEB_PUSH_VAPID_PUBLIC_KEY",
+    "service_account_path": "/config/firebase/hrms-service-account.json"
+  }
+}

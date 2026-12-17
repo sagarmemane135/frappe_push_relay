@@ -1,0 +1,18 @@
+services:
+  frappe-push-relay:
+    build: .
+    container_name: frappe-push-relay
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8085:8085"
+    env_file:
+      - .env
+    volumes:
+      # Persists registered sites, device tokens, and topic subscriptions
+      - relay_data:/data
+      # Mount your Firebase projects.json and service account JSONs read-only
+      - ./projects.json:/config/projects.json:ro
+      - ./firebase:/config/firebase:ro
+
+volumes:
+  relay_data:
